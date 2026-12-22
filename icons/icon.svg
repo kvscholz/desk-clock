@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#000000"/>
+  <g transform="translate(88, 92)">
+    <!-- Subtle outer shell shadow/bevel -->
+    <rect x="0" y="0" width="336" height="328" rx="44" fill="#141418" stroke="#24242A" stroke-width="4"/>
+    <!-- Lower card half -->
+    <path d="M 2 164 H 334 V 284 A 42 42 0 0 1 292 326 H 44 A 42 42 0 0 1 2 284 Z" fill="#0D0D10"/>
+    <!-- Upper subtle highlight -->
+    <path d="M 44 2 H 292 A 42 42 0 0 1 334 44 V 164 H 2 V 44 A 42 42 0 0 1 44 2 Z" fill="url(#topGrad)"/>
+    <!-- Crisp ivory numerals -->
+    <text x="168" y="164" text-anchor="middle" dominant-baseline="central" fill="#F2EFE9" font-family="'SF Pro Display', 'Helvetica Neue', 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="214" font-weight="700" letter-spacing="-10">09</text>
+    <!-- Mechanical split seam -->
+    <rect x="0" y="161" width="336" height="6" fill="#000000"/>
+    <!-- Subtle hinge tabs -->
+    <rect x="-2" y="144" width="12" height="40" rx="4" fill="#1F1F24" stroke="#000000" stroke-width="3"/>
+    <rect x="326" y="144" width="12" height="40" rx="4" fill="#1F1F24" stroke="#000000" stroke-width="3"/>
+  </g>
+  <defs>
+    <linearGradient id="topGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#19191E"/>
+      <stop offset="100%" stop-color="#121216"/>
+    </linearGradient>
+  </defs>
+</svg>

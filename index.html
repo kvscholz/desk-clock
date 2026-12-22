@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="vi" data-theme="oled">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Đồng hồ lật OLED tối giản kết hợp Timer học tập, Stopwatch và bộ trộn âm thanh nền Web Audio API chạy hoàn toàn offline.">
+  <meta name="theme-color" content="#000000" id="meta-theme-color">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Desk Clock">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Desk Clock — Flip Clock &amp; Ambient Mixer</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <h1 class="sr-only">Desk Clock — Minimalist Flip Clock &amp; Ambient Mixer</h1>
+
+  <div class="hud-chrome" id="hud-chrome">
+    <header class="hud-bar hud-top" id="top-bar">
+      <nav class="mode-tabs" role="tablist" aria-label="Chế độ đồng hồ">
+        <button type="button" class="tab-btn is-active" id="tab-clock" role="tab" aria-selected="true" data-mode="clock">Clock</button>
+        <button type="button" class="tab-btn" id="tab-timer" role="tab" aria-selected="false" data-mode="timer">Timer</button>
+        <button type="button" class="tab-btn" id="tab-stopwatch" role="tab" aria-selected="false" data-mode="stopwatch">Stopwatch</button>
+      </nav>
+    </header>
+
+    <div class="hud-utilities" id="utility-bar" aria-label="Điều khiển nhanh">
+      <button type="button" class="util-btn" id="btn-audio-toggle" aria-pressed="false" aria-label="Bật hoặc tắt âm thanh nền" title="Bật/Tắt âm thanh (M)">
+        <span class="audio-dot" aria-hidden="true"></span>
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+          <path class="icon-wave" d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+          <path class="icon-mute" d="M22 9l-6 6M16 9l6 6"/>
+        </svg>
+        <span class="util-label" id="audio-toggle-label">Âm thanh</span>
+      </button>
+
+      <button type="button" class="util-btn" id="btn-mixer-open" aria-haspopup="dialog" aria-expanded="false" aria-controls="mixer-drawer" aria-label="Mở bộ trộn âm thanh nền" title="Ambient Mixer">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7"/>
+          <line x1="4" y1="12" x2="20" y2="12"/>
+          <line x1="4" y1="17" x2="20" y2="17"/>
+          <circle cx="9" cy="7" r="2" fill="var(--bg)"/>
+          <circle cx="15" cy="12" r="2" fill="var(--bg)"/>
+          <circle cx="10" cy="17" r="2" fill="var(--bg)"/>
+        </svg>
+        <span class="util-label" id="mixer-open-label">Mixer</span>
+      </button>
+
+      <button type="button" class="util-btn" id="btn-theme" aria-label="Đổi giao diện màu" title="Đổi theme">
+        <span class="theme-swatch" aria-hidden="true"></span>
+        <span class="util-label" id="theme-label">OLED</span>
+      </button>
+
+      <button type="button" class="util-btn icon-only" id="btn-wakelock" aria-pressed="false" aria-label="Giữ sáng màn hình" title="Keep Awake">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+      </button>
+
+      <button type="button" class="util-btn icon-only" id="btn-fullscreen" aria-pressed="false" aria-label="Chế độ toàn màn hình" title="Fullscreen">
+        <svg class="icon icon-fs-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>
+        </svg>
+        <svg class="icon icon-fs-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <main class="clock-stage" id="clock-stage">
+    <div class="stage-inner" id="stage-inner">
+      <div class="stage-meta" id="stage-meta">
+        <span class="meta-text" id="clock-date"></span>
+        <div class="timer-meta is-hidden" id="timer-meta">
+          <span class="phase-pill" id="timer-phase-label">Tập trung</span>
+          <span class="sessions-badge" id="timer-sessions-badge">0 phiên hôm nay</span>
+        </div>
+        <span class="meta-text is-hidden" id="stopwatch-label">Stopwatch</span>
+      </div>
+
+      <div class="flip-display cards-3" id="flip-display" aria-live="off">
+        <div class="flip-card" id="card-0" data-slot="0">
+          <span class="ampm-badge is-hidden" id="ampm-badge">AM</span>
+          <div class="half-top"><span class="digit-text">00</span></div>
+          <div class="half-bottom"><span class="digit-text">00</span></div>
+          <div class="flap-top"><span class="digit-text">00</span></div>
+          <div class="flap-bottom"><span class="digit-text">00</span></div>
+          <div class="card-seam" aria-hidden="true"></div>
+          <span class="hinge hinge-left" aria-hidden="true"></span>
+          <span class="hinge hinge-right" aria-hidden="true"></span>
+        </div>
+
+        <div class="flip-card" id="card-1" data-slot="1">
+          <div class="half-top"><span class="digit-text">00</span></div>
+          <div class="half-bottom"><span class="digit-text">00</span></div>
+          <div class="flap-top"><span class="digit-text">00</span></div>
+          <div class="flap-bottom"><span class="digit-text">00</span></div>
+          <div class="card-seam" aria-hidden="true"></div>
+          <span class="hinge hinge-left" aria-hidden="true"></span>
+          <span class="hinge hinge-right" aria-hidden="true"></span>
+        </div>
+
+        <div class="flip-card" id="card-2" data-slot="2">
+          <div class="half-top"><span class="digit-text">00</span></div>
+          <div class="half-bottom"><span class="digit-text">00</span></div>
+          <div class="flap-top"><span class="digit-text">00</span></div>
+          <div class="flap-bottom"><span class="digit-text">00</span></div>
+          <div class="card-seam" aria-hidden="true"></div>
+          <span class="hinge hinge-left" aria-hidden="true"></span>
+          <span class="hinge hinge-right" aria-hidden="true"></span>
+        </div>
+      </div>
+
+      <div class="stage-submeta" id="stage-submeta">
+        <div class="progress-track is-hidden" id="timer-progress-track" aria-hidden="true">
+          <div class="progress-fill" id="timer-progress-fill"></div>
+        </div>
+        <span class="stopwatch-ms is-hidden" id="stopwatch-ms">.00</span>
+      </div>
+    </div>
+  </main>
+
+  <footer class="hud-bar hud-bottom" id="bottom-bar">
+    <div class="mode-controls" id="controls-clock">
+      <button type="button" class="pill-btn" id="btn-toggle-24h" aria-label="Chuyển đổi 12 giờ hoặc 24 giờ">24H</button>
+      <button type="button" class="pill-btn" id="btn-toggle-sec" aria-pressed="true" aria-label="Bật hoặc tắt hiển thị giây">Giây: Bật</button>
+      <button type="button" class="pill-btn subtle-pill" id="quick-preset-label" aria-label="Mở bảng âm thanh">Deep Focus</button>
+    </div>
+
+    <div class="mode-controls is-hidden" id="controls-timer">
+      <button type="button" class="pill-btn primary-pill" id="btn-timer-start">Bắt đầu</button>
+      <button type="button" class="pill-btn" id="btn-timer-reset">Đặt lại</button>
+      <button type="button" class="pill-btn" id="btn-timer-skip" aria-label="Chuyển sang phiên tiếp theo" title="Chuyển phiên">Chuyển</button>
+      <span class="control-divider" aria-hidden="true"></span>
+      <button type="button" class="pill-btn preset-chip is-active" id="btn-preset-25" data-preset="25/5">25/5</button>
+      <button type="button" class="pill-btn preset-chip" id="btn-preset-50" data-preset="50/10">50/10</button>
+      <button type="button" class="pill-btn preset-chip" id="btn-preset-90" data-preset="90/15">90/15</button>
+      <button type="button" class="pill-btn" id="btn-timer-custom">Tùy chỉnh</button>
+    </div>
+
+    <div class="mode-controls is-hidden" id="controls-stopwatch">
+      <button type="button" class="pill-btn primary-pill" id="btn-sw-start">Bắt đầu</button>
+      <button type="button" class="pill-btn" id="btn-sw-reset">Đặt lại</button>
+    </div>
+  </footer>
+
+  <div class="modal-backdrop is-hidden" id="mixer-backdrop" aria-hidden="true">
+    <aside class="mixer-drawer" id="mixer-drawer" role="dialog" aria-modal="true" aria-labelledby="mixer-title">
+      <div class="drawer-header">
+        <div>
+          <h2 class="drawer-title" id="mixer-title">Ambient Mixer</h2>
+          <p class="drawer-subtitle">100% Web Audio API · Offline</p>
+        </div>
+        <div class="drawer-header-actions">
+          <button type="button" class="pill-btn primary-pill" id="mixer-play-btn" aria-pressed="false">Phát</button>
+          <button type="button" class="icon-close-btn" id="btn-mixer-close" aria-label="Đóng bộ trộn âm thanh">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="master-row">
+        <div class="slider-label-row">
+          <label for="slider-master" class="slider-name">Master Volume</label>
+          <span class="slider-val" id="val-master">70%</span>
+        </div>
+        <input type="range" id="slider-master" class="audio-slider master-slider" min="0" max="100" step="1" value="70">
+      </div>
+
+      <div class="mixer-channels">
+        <div class="channel-item">
+          <div class="slider-label-row">
+            <label for="slider-brown" class="slider-name">Brown Noise</label>
+            <span class="slider-val" id="val-brown">55%</span>
+          </div>
+          <input type="range" id="slider-brown" class="audio-slider" min="0" max="100" step="1" value="55">
+          <span class="channel-hint">Trầm ấm, lọc mượt</span>
+        </div>
+
+        <div class="channel-item">
+          <div class="slider-label-row">
+            <label for="slider-pink" class="slider-name">Pink Noise</label>
+            <span class="slider-val" id="val-pink">25%</span>
+          </div>
+          <input type="range" id="slider-pink" class="audio-slider" min="0" max="100" step="1" value="25">
+          <span class="channel-hint">Cân bằng, dịu tai</span>
+        </div>
+
+        <div class="channel-item">
+          <div class="slider-label-row">
+            <label for="slider-rain" class="slider-name">Mưa</label>
+            <span class="slider-val" id="val-rain">0%</span>
+          </div>
+          <input type="range" id="slider-rain" class="audio-slider" min="0" max="100" step="1" value="0">
+          <span class="channel-hint">Nhịp mưa &amp; hạt rơi nhẹ</span>
+        </div>
+
+        <div class="channel-item">
+          <div class="slider-label-row">
+            <label for="slider-crackle" class="slider-name">Lửa trại</label>
+            <span class="slider-val" id="val-crackle">0%</span>
+          </div>
+          <input type="range" id="slider-crackle" class="audio-slider" min="0" max="100" step="1" value="0">
+          <span class="channel-hint">Nền ấm &amp; lách tách thưa</span>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="section-label">Preset âm thanh</div>
+        <div class="preset-list" id="preset-list"></div>
+        <form class="preset-save-form" id="preset-save-form">
+          <input type="text" id="preset-name-input" class="text-input" maxlength="24" placeholder="Tên preset mới..." aria-label="Tên preset âm thanh mới">
+          <button type="submit" class="pill-btn" id="btn-save-preset">Lưu</button>
+        </form>
+      </div>
+
+      <div class="drawer-section theme-section">
+        <div class="section-label">Giao diện</div>
+        <div class="theme-picker" role="radiogroup" aria-label="Chọn giao diện màu">
+          <button type="button" class="theme-chip is-active" data-theme-choice="oled" role="radio" aria-checked="true">
+            <span class="chip-dot dot-oled" aria-hidden="true"></span>OLED Black
+          </button>
+          <button type="button" class="theme-chip" data-theme-choice="amber" role="radio" aria-checked="false">
+            <span class="chip-dot dot-amber" aria-hidden="true"></span>Warm Amber
+          </button>
+          <button type="button" class="theme-chip" data-theme-choice="charcoal" role="radio" aria-checked="false">
+            <span class="chip-dot dot-charcoal" aria-hidden="true"></span>Charcoal
+          </button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="modal-backdrop is-hidden" id="custom-timer-modal" aria-hidden="true">
+    <div class="dialog-sheet" role="dialog" aria-modal="true" aria-labelledby="custom-timer-title">
+      <div class="drawer-header">
+        <h2 class="drawer-title" id="custom-timer-title">Tùy chỉnh Timer</h2>
+        <button type="button" class="icon-close-btn" id="btn-custom-close" aria-label="Đóng hộp thoại">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <form id="custom-timer-form" class="dialog-form">
+        <div class="input-row">
+          <label for="input-custom-focus" class="slider-name">Tập trung (phút)</label>
+          <input type="number" id="input-custom-focus" class="text-input num-input" min="1" max="180" value="25" required>
+        </div>
+        <div class="input-row">
+          <label for="input-custom-break" class="slider-name">Nghỉ ngắn (phút)</label>
+          <input type="number" id="input-custom-break" class="text-input num-input" min="1" max="60" value="5" required>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="pill-btn" id="btn-custom-cancel">Hủy</button>
+          <button type="submit" class="pill-btn primary-pill" id="btn-custom-apply">Áp dụng</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>
