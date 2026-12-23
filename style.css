@@ -1057,6 +1057,18 @@ body.ui-hidden .hud-bottom {
   }
 }
 
+@media (min-width: 560px) and (min-height: 560px) {
+  .mixer-drawer {
+    width: min(500px, 100%);
+  }
+  .mixer-channels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mixer-channels .channel-item:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Tablet / Intermediate */
 @media (min-width: 560px) and (max-width: 899px) and (min-height: 560px) {
   .flip-display.cards-2 {
@@ -1120,7 +1132,7 @@ body.ui-hidden .hud-bottom {
     --card-gap: 12px;
   }
   .mixer-drawer {
-    width: min(740px, 100%);
+    width: min(760px, 100%);
     padding: 12px 16px;
     display: grid;
     grid-template-columns: 1.35fr 1fr;
@@ -1136,8 +1148,14 @@ body.ui-hidden .hud-bottom {
     display: none;
   }
   .mixer-channels {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 6px 10px;
+  }
+  .mixer-channels .channel-item:nth-child(-n+3) {
+    grid-column: span 2;
+  }
+  .mixer-channels .channel-item:nth-child(n+4) {
+    grid-column: span 3;
   }
   .channel-item {
     padding: 5px 10px;
@@ -1235,8 +1253,23 @@ body.ui-hidden .hud-bottom {
     --card-gap: 10px;
   }
   .mixer-drawer {
-    padding: 16px;
-    gap: 12px;
+    padding: 14px 16px;
+    gap: 9px;
+  }
+  .mixer-channels {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .channel-item {
+    padding: 6px 10px;
+    gap: 2px;
+  }
+  .master-row {
+    padding: 8px 10px;
+    gap: 4px;
+  }
+  .mixer-drawer .audio-slider {
+    height: 18px;
   }
   .theme-picker {
     grid-template-columns: repeat(3, minmax(0, 1fr));

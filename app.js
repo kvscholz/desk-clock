@@ -33,13 +33,19 @@
   };
 
   const BUILTIN_AUDIO_PRESETS = [
-    { id: 'builtin-deep-focus', name: 'Deep Focus', builtin: true, channels: { brown: 65, pink: 30, rain: 0, crackle: 0 } },
-    { id: 'builtin-rain-night', name: 'Mưa đêm', builtin: true, channels: { brown: 20, pink: 15, rain: 75, crackle: 15 } },
-    { id: 'builtin-campfire', name: 'Lửa trại', builtin: true, channels: { brown: 30, pink: 0, rain: 10, crackle: 75 } },
-    { id: 'builtin-library', name: 'Thư viện', builtin: true, channels: { brown: 25, pink: 55, rain: 20, crackle: 0 } }
+    { id: 'builtin-deep-focus', name: 'Deep Focus', builtin: true, channels: { brown: 60, pink: 25, rain: 20, thunder: 0, crackle: 0 } },
+    { id: 'builtin-rain-night', name: 'Mưa đêm', builtin: true, channels: { brown: 15, pink: 0, rain: 80, thunder: 35, crackle: 15 } },
+    { id: 'builtin-campfire', name: 'Lửa trại', builtin: true, channels: { brown: 20, pink: 0, rain: 25, thunder: 0, crackle: 80 } },
+    { id: 'builtin-library', name: 'Thư viện', builtin: true, channels: { brown: 25, pink: 45, rain: 30, thunder: 0, crackle: 0 } }
   ];
 
-  const CHANNEL_KEYS = ['brown', 'pink', 'rain', 'crackle'];
+  const CHANNEL_KEYS = ['brown', 'pink', 'rain', 'thunder', 'crackle'];
+  const SAMPLE_URLS = {
+    rain: './sounds/rain.mp3',
+    thunder: './sounds/thunder.mp3',
+    crackle: './sounds/campfire.mp3'
+  };
+  const SAMPLE_CHANNEL_KEYS = Object.keys(SAMPLE_URLS);
 
   function todayKey() {
     const d = new Date();
@@ -76,9 +82,10 @@
       audio: {
         master: 70,
         channels: {
-          brown: 55,
+          brown: 60,
           pink: 25,
-          rain: 0,
+          rain: 20,
+          thunder: 0,
           crackle: 0
         },
         activePreset: 'Deep Focus',
@@ -142,6 +149,7 @@
                 brown: clamp(Math.round(Number(p.channels.brown) || 0), 0, 100),
                 pink: clamp(Math.round(Number(p.channels.pink) || 0), 0, 100),
                 rain: clamp(Math.round(Number(p.channels.rain) || 0), 0, 100),
+                thunder: clamp(Math.round(Number(p.channels.thunder) || 0), 0, 100),
                 crackle: clamp(Math.round(Number(p.channels.crackle) || 0), 0, 100)
               }
             }));
@@ -224,7 +232,132 @@
   }
 
   /* ==========================================================================
-   * Ambient Audio Engine (100% Web Audio API — Zero External Audio Files)
+   * Equal-Power Dual-Buffer Crossfade Loop Player
+   * ========================================================================== */
+  class CrossfadeLoopPlayer {
+    constructor(ctx, audioBuffer, outputNode, crossfadeSec = 1.8) {
+      this.ctx = ctx;
+      this.buffer = audioBuffer;
+      this.outputNode = outputNode;
+      this.busGain = ctx.createGain();
+      this.busGain.gain.value = 1;
+      this.busGain.connect(outputNode);
+
+      const dur = audioBuffer.duration;
+      this.padStart = Math.min(0.08, dur * 0.02);
+      const padEnd = Math.min(0.08, dur * 0.02);
+      this.usable = Math.max(0.5, dur - this.padStart - padEnd);
+      this.fade = Math.min(crossfadeSec, this.usable * 0.3);
+      this.step = this.usable - this.fade;
+
+      const curveLen = 64;
+      this.fadeInCurve = new Float32Array(curveLen);
+      this.fadeOutCurve = new Float32Array(curveLen);
+      for (let i = 0; i < curveLen; i += 1) {
+        const t = i / (curveLen - 1);
+        this.fadeInCurve[i] = Math.sin(t * Math.PI * 0.5);
+        this.fadeOutCurve[i] = Math.cos(t * Math.PI * 0.5);
+      }
+
+      this.running = false;
+      this.nextStartTime = 0;
+      this.timerId = null;
+      this.stopTimerId = null;
+      this.activeVoices = new Set();
+    }
+
+    scheduleVoice(startTime) {
+      const ctx = this.ctx;
+      const src = ctx.createBufferSource();
+      src.buffer = this.buffer;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0, startTime);
+      gain.gain.setValueCurveAtTime(this.fadeInCurve, startTime, this.fade);
+      const fadeOutStart = startTime + this.usable - this.fade;
+      gain.gain.setValueCurveAtTime(this.fadeOutCurve, fadeOutStart, this.fade);
+
+      src.connect(gain);
+      gain.connect(this.busGain);
+
+      const voice = { src, gain };
+      this.activeVoices.add(voice);
+      src.onended = () => {
+        this.activeVoices.delete(voice);
+        try {
+          src.disconnect();
+          gain.disconnect();
+        } catch (_err) {
+          /* Ignore disconnect errors */
+        }
+      };
+
+      src.start(startTime, this.padStart, this.usable);
+    }
+
+    tick() {
+      if (!this.running || this.ctx.state !== 'running') return;
+      const now = this.ctx.currentTime;
+      const lookahead = 0.85;
+
+      if (this.nextStartTime < now - 0.1) {
+        this.nextStartTime = now + 0.05;
+      }
+
+      while (this.nextStartTime < now + lookahead) {
+        this.scheduleVoice(this.nextStartTime);
+        this.nextStartTime += this.step;
+      }
+    }
+
+    start() {
+      if (this.stopTimerId) {
+        window.clearTimeout(this.stopTimerId);
+        this.stopTimerId = null;
+      }
+      if (this.running) return;
+
+      this.running = true;
+      const now = this.ctx.currentTime;
+      this.busGain.gain.cancelScheduledValues(now);
+      this.busGain.gain.setValueAtTime(this.busGain.gain.value, now);
+      this.busGain.gain.linearRampToValueAtTime(1, now + 0.12);
+
+      this.nextStartTime = now + 0.04;
+      this.tick();
+      this.timerId = window.setInterval(() => this.tick(), 250);
+    }
+
+    stop() {
+      if (!this.running) return;
+      this.running = false;
+      if (this.timerId) {
+        window.clearInterval(this.timerId);
+        this.timerId = null;
+      }
+
+      const now = this.ctx.currentTime;
+      this.busGain.gain.cancelScheduledValues(now);
+      this.busGain.gain.setValueAtTime(this.busGain.gain.value, now);
+      this.busGain.gain.linearRampToValueAtTime(0, now + 0.18);
+
+      this.stopTimerId = window.setTimeout(() => {
+        this.stopTimerId = null;
+        if (this.running) return;
+        for (const voice of this.activeVoices) {
+          try {
+            voice.src.stop();
+          } catch (_err) {
+            /* Voice may already have ended */
+          }
+        }
+        this.activeVoices.clear();
+      }, 220);
+    }
+  }
+
+  /* ==========================================================================
+   * Ambient Audio Engine (Hybrid Real MP3 Loops + Web Audio Synthesis/Fallback)
    * ========================================================================== */
   class AmbientAudioEngine {
     constructor() {
@@ -232,11 +365,17 @@
       this.initialized = false;
       this.isPlaying = false;
       this.masterVol = 0.7;
-      this.channels = { brown: 0.55, pink: 0.25, rain: 0, crackle: 0 };
+      this.channels = { brown: 0.6, pink: 0.25, rain: 0.2, thunder: 0, crackle: 0 };
       this.nodes = {};
+      this.sampleGains = {};
+      this.synthGains = {};
       this.buffers = {};
+      this.loopPlayers = {};
+      this.sampleReady = {};
+      this.sampleLoading = {};
       this.rainDropTimer = null;
       this.crackleTimer = null;
+      this.pauseCleanupTimer = null;
     }
 
     ensureContext() {
@@ -252,18 +391,20 @@
       return this.ctx;
     }
 
-    buildCrossfadedBuffer(ctx, fillChannelFn, durationSec = 6) {
+    buildCrossfadedBuffer(ctx, fillChannelFn, durationSec = 16, fadeSec = 1.0) {
       const len = Math.floor(ctx.sampleRate * durationSec);
-      const fadeLen = Math.floor(ctx.sampleRate * 0.25);
+      const fadeLen = Math.min(Math.floor(ctx.sampleRate * fadeSec), Math.floor(len * 0.2));
       const buffer = ctx.createBuffer(2, len, ctx.sampleRate);
 
       for (let ch = 0; ch < 2; ch += 1) {
         const data = buffer.getChannelData(ch);
         fillChannelFn(data, len);
-        // Smooth circular crossfade at loop seam to eliminate clicks
+        // Smooth equal-power cosine crossfade at loop seam
         for (let i = 0; i < fadeLen; i += 1) {
           const t = i / fadeLen;
-          data[i] = data[i] * t + data[len - fadeLen + i] * (1 - t);
+          const fadeIn = Math.sin(t * Math.PI * 0.5);
+          const fadeOut = Math.cos(t * Math.PI * 0.5);
+          data[i] = data[i] * fadeIn + data[len - fadeLen + i] * fadeOut;
         }
       }
       return buffer;
@@ -277,7 +418,7 @@
           last = (last + 0.02 * white) / 1.02;
           data[i] = clamp(last * 3.1, -1, 1);
         }
-      });
+      }, 16, 1.0);
     }
 
     createPinkBuffer(ctx) {
@@ -301,15 +442,7 @@
           b6 = white * 0.115926;
           data[i] = clamp(out * 0.11, -1, 1);
         }
-      });
-    }
-
-    createWhiteBuffer(ctx) {
-      return this.buildCrossfadedBuffer(ctx, (data, len) => {
-        for (let i = 0; i < len; i += 1) {
-          data[i] = Math.random() * 2 - 1;
-        }
-      }, 4);
+      }, 16, 1.0);
     }
 
     createBurstBuffer(ctx, durationSec = 0.05) {
@@ -322,13 +455,24 @@
       return buffer;
     }
 
+    createSampleChannelBuses(ctx, channelGain) {
+      const sampleGain = ctx.createGain();
+      sampleGain.gain.value = 0;
+      sampleGain.connect(channelGain);
+
+      const synthGain = ctx.createGain();
+      synthGain.gain.value = 1;
+      synthGain.connect(channelGain);
+
+      return { sampleGain, synthGain };
+    }
+
     initGraph() {
       const ctx = this.ensureContext();
       if (!ctx || this.initialized) return ctx;
 
       this.buffers.brown = this.createBrownBuffer(ctx);
       this.buffers.pink = this.createPinkBuffer(ctx);
-      this.buffers.white = this.createWhiteBuffer(ctx);
       this.buffers.burst = this.createBurstBuffer(ctx, 0.06);
 
       const masterGain = ctx.createGain();
@@ -344,7 +488,7 @@
       masterGain.connect(compressor);
       compressor.connect(ctx.destination);
 
-      // 1. Brown Noise: warm deep lowpass
+      // 1. Brown Noise (Web Audio API 16s stereo loop + warm lowpass)
       const brownSrc = ctx.createBufferSource();
       brownSrc.buffer = this.buffers.brown;
       brownSrc.loop = true;
@@ -353,13 +497,13 @@
       brownLp.frequency.value = 360;
       brownLp.Q.value = 0.5;
       const brownGain = ctx.createGain();
-      brownGain.gain.value = this.channels.brown * 0.72;
+      brownGain.gain.value = this.channels.brown * this.channelScale('brown');
       brownSrc.connect(brownLp);
       brownLp.connect(brownGain);
       brownGain.connect(masterGain);
       brownSrc.start();
 
-      // 2. Pink Noise: balanced ear-friendly contour
+      // 2. Pink Noise (Web Audio API 16s stereo loop + gentle contour)
       const pinkSrc = ctx.createBufferSource();
       pinkSrc.buffer = this.buffers.pink;
       pinkSrc.loop = true;
@@ -371,14 +515,19 @@
       pinkLp.frequency.value = 2400;
       pinkLp.Q.value = 0.4;
       const pinkGain = ctx.createGain();
-      pinkGain.gain.value = this.channels.pink * 0.58;
+      pinkGain.gain.value = this.channels.pink * this.channelScale('pink');
       pinkSrc.connect(pinkHp);
       pinkHp.connect(pinkLp);
       pinkLp.connect(pinkGain);
       pinkGain.connect(masterGain);
       pinkSrc.start();
 
-      // 3. Rain: gently shifting bandpass/lowpass bed + sparse droplet scheduler
+      // 3. Rain (real MP3 loop + Web Audio fallback)
+      const rainGain = ctx.createGain();
+      rainGain.gain.value = this.channels.rain * this.channelScale('rain');
+      rainGain.connect(masterGain);
+      const rainBuses = this.createSampleChannelBuses(ctx, rainGain);
+
       const rainSrc = ctx.createBufferSource();
       rainSrc.buffer = this.buffers.pink;
       rainSrc.loop = true;
@@ -391,36 +540,39 @@
       rainLp.frequency.value = 2600;
       rainLp.Q.value = 0.5;
       const rainBodyGain = ctx.createGain();
-      rainBodyGain.gain.value = 0.78;
-      const rainGain = ctx.createGain();
-      rainGain.gain.value = this.channels.rain * 0.7;
-
-      const rainFreqLfo = ctx.createOscillator();
-      rainFreqLfo.type = 'sine';
-      rainFreqLfo.frequency.value = 0.09;
-      const rainFreqDepth = ctx.createGain();
-      rainFreqDepth.gain.value = 260;
-      rainFreqLfo.connect(rainFreqDepth);
-      rainFreqDepth.connect(rainBp.frequency);
-      rainFreqLfo.start();
-
-      const rainAmpLfo = ctx.createOscillator();
-      rainAmpLfo.type = 'sine';
-      rainAmpLfo.frequency.value = 0.06;
-      const rainAmpDepth = ctx.createGain();
-      rainAmpDepth.gain.value = 0.12;
-      rainAmpLfo.connect(rainAmpDepth);
-      rainAmpDepth.connect(rainBodyGain.gain);
-      rainAmpLfo.start();
-
+      rainBodyGain.gain.value = 0.72;
       rainSrc.connect(rainBp);
       rainBp.connect(rainLp);
       rainLp.connect(rainBodyGain);
-      rainBodyGain.connect(rainGain);
-      rainGain.connect(masterGain);
+      rainBodyGain.connect(rainBuses.synthGain);
       rainSrc.start();
 
-      // 4. Campfire (Crackle): warm ember rumble + sparse crackle scheduler
+      // 4. Thunder & Heavy Rain (real MP3 loop + low rumble fallback)
+      const thunderGain = ctx.createGain();
+      thunderGain.gain.value = this.channels.thunder * this.channelScale('thunder');
+      thunderGain.connect(masterGain);
+      const thunderBuses = this.createSampleChannelBuses(ctx, thunderGain);
+
+      const thunderSrc = ctx.createBufferSource();
+      thunderSrc.buffer = this.buffers.brown;
+      thunderSrc.loop = true;
+      const thunderLp = ctx.createBiquadFilter();
+      thunderLp.type = 'lowpass';
+      thunderLp.frequency.value = 140;
+      thunderLp.Q.value = 0.9;
+      const thunderBedGain = ctx.createGain();
+      thunderBedGain.gain.value = 0.45;
+      thunderSrc.connect(thunderLp);
+      thunderLp.connect(thunderBedGain);
+      thunderBedGain.connect(thunderBuses.synthGain);
+      thunderSrc.start();
+
+      // 5. Campfire (real MP3 loop + warm ember/crackle fallback)
+      const crackleGain = ctx.createGain();
+      crackleGain.gain.value = this.channels.crackle * this.channelScale('crackle');
+      crackleGain.connect(masterGain);
+      const crackleBuses = this.createSampleChannelBuses(ctx, crackleGain);
+
       const emberSrc = ctx.createBufferSource();
       emberSrc.buffer = this.buffers.brown;
       emberSrc.loop = true;
@@ -429,7 +581,7 @@
       emberLp.frequency.value = 160;
       emberLp.Q.value = 0.8;
       const emberFlicker = ctx.createGain();
-      emberFlicker.gain.value = 0.42;
+      emberFlicker.gain.value = 0.4;
       const emberLfo = ctx.createOscillator();
       emberLfo.type = 'sine';
       emberLfo.frequency.value = 0.18;
@@ -438,13 +590,9 @@
       emberLfo.connect(emberLfoDepth);
       emberLfoDepth.connect(emberFlicker.gain);
       emberLfo.start();
-
-      const crackleGain = ctx.createGain();
-      crackleGain.gain.value = this.channels.crackle * 0.72;
       emberSrc.connect(emberLp);
       emberLp.connect(emberFlicker);
-      emberFlicker.connect(crackleGain);
-      crackleGain.connect(masterGain);
+      emberFlicker.connect(crackleBuses.synthGain);
       emberSrc.start();
 
       this.nodes = {
@@ -452,12 +600,67 @@
         brown: brownGain,
         pink: pinkGain,
         rain: rainGain,
+        thunder: thunderGain,
         crackle: crackleGain
+      };
+
+      this.sampleGains = {
+        rain: rainBuses.sampleGain,
+        thunder: thunderBuses.sampleGain,
+        crackle: crackleBuses.sampleGain
+      };
+
+      this.synthGains = {
+        rain: rainBuses.synthGain,
+        thunder: thunderBuses.synthGain,
+        crackle: crackleBuses.synthGain
       };
 
       this.initialized = true;
       this.startSchedulers();
       return ctx;
+    }
+
+    async ensureSampleLoaded(key) {
+      if (!SAMPLE_URLS[key] || !this.initialized || !this.ctx) return;
+      if (this.sampleReady[key] || this.sampleLoading[key]) return;
+
+      this.sampleLoading[key] = fetch(SAMPLE_URLS[key])
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((arrBuf) => this.ctx.decodeAudioData(arrBuf))
+        .then((decoded) => {
+          if (this.sampleReady[key]) return;
+          const player = new CrossfadeLoopPlayer(this.ctx, decoded, this.sampleGains[key], 1.8);
+          this.loopPlayers[key] = player;
+          this.sampleReady[key] = true;
+
+          if (this.isPlaying) {
+            player.start();
+          }
+
+          // Crossfade cleanly from Web Audio fallback to recorded loop
+          this.rampParam(this.sampleGains[key].gain, 1, 0.6);
+          this.rampParam(this.synthGains[key].gain, 0, 0.6);
+        })
+        .catch(() => {
+          // Stay silently on Web Audio fallback if offline before first cache
+        })
+        .finally(() => {
+          delete this.sampleLoading[key];
+        });
+
+      return this.sampleLoading[key];
+    }
+
+    preloadActiveSamples() {
+      for (const key of SAMPLE_CHANNEL_KEYS) {
+        if (this.channels[key] > 0) {
+          this.ensureSampleLoaded(key);
+        }
+      }
     }
 
     rampParam(param, targetValue, durationSec = 0.05) {
@@ -470,10 +673,11 @@
     }
 
     channelScale(key) {
-      if (key === 'brown') return 0.72;
-      if (key === 'pink') return 0.58;
-      if (key === 'rain') return 0.7;
-      if (key === 'crackle') return 0.72;
+      if (key === 'brown') return 0.7;
+      if (key === 'pink') return 0.56;
+      if (key === 'rain') return 0.82;
+      if (key === 'thunder') return 0.9;
+      if (key === 'crackle') return 1.0;
       return 0.6;
     }
 
@@ -489,16 +693,31 @@
       this.channels[key] = clamp(percent, 0, 100) / 100;
       if (this.initialized && this.nodes[key]) {
         this.rampParam(this.nodes[key].gain, this.channels[key] * this.channelScale(key), 0.05);
+        if (this.isPlaying && this.channels[key] > 0 && SAMPLE_URLS[key]) {
+          this.ensureSampleLoaded(key);
+        }
       }
     }
 
     play() {
+      if (this.pauseCleanupTimer) {
+        window.clearTimeout(this.pauseCleanupTimer);
+        this.pauseCleanupTimer = null;
+      }
+
       const ctx = this.initGraph();
       if (!ctx) return false;
       if (ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
       }
+
       this.isPlaying = true;
+      for (const key of SAMPLE_CHANNEL_KEYS) {
+        if (this.loopPlayers[key]) {
+          this.loopPlayers[key].start();
+        }
+      }
+      this.preloadActiveSamples();
       this.rampParam(this.nodes.masterGain.gain, this.masterVol, 0.28);
       return true;
     }
@@ -508,6 +727,18 @@
       if (this.initialized && this.nodes.masterGain) {
         this.rampParam(this.nodes.masterGain.gain, 0, 0.28);
       }
+      if (this.pauseCleanupTimer) {
+        window.clearTimeout(this.pauseCleanupTimer);
+      }
+      this.pauseCleanupTimer = window.setTimeout(() => {
+        this.pauseCleanupTimer = null;
+        if (this.isPlaying) return;
+        for (const key of SAMPLE_CHANNEL_KEYS) {
+          if (this.loopPlayers[key]) {
+            this.loopPlayers[key].stop();
+          }
+        }
+      }, 320);
     }
 
     toggle() {
@@ -522,7 +753,13 @@
       const scheduleRainDrop = () => {
         const delay = 90 + Math.random() * 290;
         this.rainDropTimer = window.setTimeout(() => {
-          if (this.isPlaying && this.channels.rain > 0.02 && this.ctx && this.ctx.state === 'running') {
+          if (
+            this.isPlaying &&
+            !this.sampleReady.rain &&
+            this.channels.rain > 0.02 &&
+            this.ctx &&
+            this.ctx.state === 'running'
+          ) {
             this.triggerRainDrop();
           }
           scheduleRainDrop();
@@ -532,11 +769,17 @@
       const scheduleCrackle = () => {
         const delay = 140 + Math.random() * 910;
         this.crackleTimer = window.setTimeout(() => {
-          if (this.isPlaying && this.channels.crackle > 0.02 && this.ctx && this.ctx.state === 'running') {
+          if (
+            this.isPlaying &&
+            !this.sampleReady.crackle &&
+            this.channels.crackle > 0.02 &&
+            this.ctx &&
+            this.ctx.state === 'running'
+          ) {
             this.triggerCrackle();
             if (Math.random() < 0.28) {
               window.setTimeout(() => {
-                if (this.isPlaying && this.channels.crackle > 0.02) {
+                if (this.isPlaying && !this.sampleReady.crackle && this.channels.crackle > 0.02) {
                   this.triggerCrackle(0.55);
                 }
               }, 26 + Math.random() * 48);
@@ -574,11 +817,11 @@
         src.connect(bp);
         bp.connect(env);
         env.connect(pan);
-        pan.connect(this.nodes.rain);
+        pan.connect(this.synthGains.rain);
       } else {
         src.connect(bp);
         bp.connect(env);
-        env.connect(this.nodes.rain);
+        env.connect(this.synthGains.rain);
       }
 
       src.start(now, Math.random() * 0.015, dur + 0.01);
@@ -613,12 +856,12 @@
         bp.connect(lp);
         lp.connect(env);
         env.connect(pan);
-        pan.connect(this.nodes.crackle);
+        pan.connect(this.synthGains.crackle);
       } else {
         src.connect(bp);
         bp.connect(lp);
         lp.connect(env);
-        env.connect(this.nodes.crackle);
+        env.connect(this.synthGains.crackle);
       }
 
       src.start(now, Math.random() * 0.01, dur + 0.008);
@@ -732,12 +975,14 @@
       brown: document.getElementById('slider-brown'),
       pink: document.getElementById('slider-pink'),
       rain: document.getElementById('slider-rain'),
+      thunder: document.getElementById('slider-thunder'),
       crackle: document.getElementById('slider-crackle')
     },
     vals: {
       brown: document.getElementById('val-brown'),
       pink: document.getElementById('val-pink'),
       rain: document.getElementById('val-rain'),
+      thunder: document.getElementById('val-thunder'),
       crackle: document.getElementById('val-crackle')
     },
     presetList: document.getElementById('preset-list'),
@@ -1548,6 +1793,7 @@
         brown: state.audio.channels.brown,
         pink: state.audio.channels.pink,
         rain: state.audio.channels.rain,
+        thunder: state.audio.channels.thunder,
         crackle: state.audio.channels.crackle
       };
 
